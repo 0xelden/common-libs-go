@@ -49,9 +49,22 @@ func TestRepositoryListColumnAllowList(t *testing.T) {
 	}
 }
 
-func TestRepositoryListWithoutAllowListIsUnrestricted(t *testing.T) {
-	repo := general.NewRepositoryBuilder[TestDTO, TestDTO](nil, "t").WithOverride(&stubLister{}).New()
-	if _, serr := repo.List(context.Background(), indexParam(t, "result.password_hash~'x'", "password_hash:asc")); serr != nil {
-		t.Fatalf("unrestricted repository rejected a column: %v", serr)
+// A repository without WithColumnAllowList allows no client column, but its
+// own server-side filters (the Get path) still run.
+func TestRepositoryListWithoutAllowListRejectsClientColumns(t *testing.T) {
+	lister := &stubLister{}
+	repo := general.NewRepositoryBuilder[TestDTO, TestDTO](nil, "t").WithOverride(lister).New()
+	if _, serr := repo.List(context.Background(), indexParam(t, "result.name~'x'")); serr == nil {
+		t.Fatal("repository without an allow list accepted a client filter")
+	}
+	if _, serr := repo.List(context.Background(), indexParam(t, "", "name:asc")); serr == nil {
+		t.Fatal("repository without an allow list accepted a client sort")
+	}
+	if lister.called {
+		t.Fatal("List ran despite a rejected column")
+	}
+	_, _ = repo.Get(context.Background(), api.ViewParam{Id: "6f1e4c9a-1b3d-4f2e-8a7c-5d9e0b1a2c3d"})
+	if !lister.called {
+		t.Fatal("Get's server-side id filter was rejected before reaching List")
 	}
 }

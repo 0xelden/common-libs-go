@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,6 +48,7 @@ func generateFiles(table *Table, modulePath string, dtoTags map[string]map[strin
 			Path:    filepath.Join("modules", moduleName, fmt.Sprintf("%s.query.pg.go", moduleName)),
 			Content: buildQueryFile(table),
 			Targets: []DeclTarget{
+				{Kind: token.CONST, Name: "rows" + structName + "CTE"},
 				{Kind: token.CONST, Name: "Count" + structName + "Query"},
 				{Kind: token.CONST, Name: "Index" + structName + "Query"},
 				{Kind: token.VAR, Name: "Filterable" + structName + "Columns"},
@@ -216,6 +218,17 @@ func withoutRequiredRule(rule string) string {
 	return strings.Join(kept, "|")
 }
 
+// buildQueryFile writes the index queries in the shape every module follows:
+//
+//   - one rows<X>CTE lists every non-sensitive column one by one;
+//   - Count<X>Query and Index<X>Query are both built on it, so the count
+//     filters exactly what the index returns;
+//   - the filter and sort handles go after FROM "rows" result, so computed
+//     columns added to the CTE stay filterable and result.<col> filters work;
+//   - no SELECT *, no result.*, no COUNT(*).
+//
+// Credential columns (see isSensitiveColumn) are never selected, so they can
+// be neither returned nor filtered.
 func buildQueryFile(table *Table) string {
 	structName := structNameForTable(table.Name)
 	packageName := moduleNameForTable(table.Name)
@@ -223,24 +236,31 @@ func buildQueryFile(table *Table) string {
 	if table.Schema != "" {
 		schemaQualified = fmt.Sprintf("%s.%s", table.Schema, table.Name)
 	}
+	cte := "rows" + structName + "CTE"
 
 	var builder strings.Builder
 	builder.WriteString(fmt.Sprintf("package %s\n\n", packageName))
 	builder.WriteString("const (\n")
-	fmt.Fprintf(&builder, "\tCount%sQuery = `\n", structName)
-	builder.WriteString("\t\tSELECT COUNT(*) AS total \n")
-	fmt.Fprintf(&builder, "\t\t  FROM %s result\n", schemaQualified)
+	fmt.Fprintf(&builder, "\t// %s is shared by the count and index queries so both filter the\n", cte)
+	builder.WriteString("\t// same columns: the filter runs on the CTE output (aliased result), which\n")
+	builder.WriteString("\t// keeps computed columns filterable and result.<col> filters working.\n")
+	fmt.Fprintf(&builder, "\t// A computed column goes here, in Index%sQuery and in the allow lists.\n", structName)
+	fmt.Fprintf(&builder, "\t%s = `\n", cte)
+	builder.WriteString("\t\tWITH rows AS (\n")
+	fmt.Fprintf(&builder, "\t\t\tSELECT %s\n", selectedColumns(table, "\t\t\t       "))
+	fmt.Fprintf(&builder, "\t\t\t  FROM %s result\n", schemaQualified)
+	builder.WriteString("\t\t)`\n\n")
+
+	fmt.Fprintf(&builder, "\tCount%sQuery = %s + `\n", structName, cte)
+	fmt.Fprintf(&builder, "\t\tSELECT COUNT(%s) AS total\n", countExpr(table))
+	builder.WriteString("\t\t  FROM \"rows\" result\n")
 	builder.WriteString("\t\t---%s -- filter handle\n")
 	builder.WriteString("\t;`\n\n")
 
-	fmt.Fprintf(&builder, "\tIndex%sQuery = `\n", structName)
-	builder.WriteString("\t\tWITH rows as (\n")
-	builder.WriteString("\t\t\tSELECT result.*\n")
-	fmt.Fprintf(&builder, "\t\t    FROM %s result\n", schemaQualified)
-	builder.WriteString("\t\t\t---%s -- filter handle\n")
-	builder.WriteString("\t\t)\n")
-	builder.WriteString("\t\tSELECT *\n")
-	builder.WriteString("\t\tFROM \"rows\"\n")
+	fmt.Fprintf(&builder, "\tIndex%sQuery = %s + `\n", structName, cte)
+	fmt.Fprintf(&builder, "\t\tSELECT %s\n", selectedColumns(table, "\t\t       "))
+	builder.WriteString("\t\t  FROM \"rows\" result\n")
+	builder.WriteString("\t\t---%s -- filter handle\n")
 	builder.WriteString("\t\t---%s -- sorter handle\n")
 	builder.WriteString("\t\tLIMIT $1 OFFSET $2\n")
 	builder.WriteString("\t;`\n")
@@ -253,6 +273,41 @@ func buildQueryFile(table *Table) string {
 	builder.WriteString(")\n")
 
 	return builder.String()
+}
+
+// selectedColumns lists result.<col> for every non-sensitive column, one per
+// line after the first, each continuation line starting with indent.
+func selectedColumns(table *Table, indent string) string {
+	cols := make([]string, 0, len(table.Columns))
+	for _, col := range table.Columns {
+		if col.Sensitive {
+			continue
+		}
+		cols = append(cols, "result."+sqlIdent(col.Name))
+	}
+	return strings.Join(cols, ",\n"+indent)
+}
+
+// countExpr counts the primary key, which is never NULL. A table without one
+// counts rows with COUNT(1).
+func countExpr(table *Table) string {
+	for _, col := range table.Columns {
+		if col.IsPrimary {
+			return "result." + sqlIdent(col.Name)
+		}
+	}
+	return "1"
+}
+
+var plainIdent = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+
+// sqlIdent quotes a column name Postgres would otherwise fold or reject
+// (mixed case, spaces, a leading digit).
+func sqlIdent(name string) string {
+	if plainIdent.MatchString(name) {
+		return name
+	}
+	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 
 func quotedColumnNames(table *Table) string {

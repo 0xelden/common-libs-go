@@ -125,7 +125,19 @@ func (r *RowIndex[Row]) Transform(ctx context.Context, param IndexParam) (res an
 	return tf, nil
 }
 
-func (r *RowIndex[Row]) List(ctx context.Context, db db.Driver, param IndexParam, countQuery, listQuery string, useAndClause ...bool) serror.SError {
+// List runs countQuery and listQuery with the param's filter and sort. A
+// client filter or sort on any column outside filterable/sortable is rejected
+// before any SQL is built, so every index query declares the columns it lets
+// clients use: the columns it returns, never a credential column. A nil list
+// allows no column at all.
+//
+// Filters the server adds itself (AddFilter, appending to param.Filters) are
+// not checked, so a handler can still scope rows on any column.
+func (r *RowIndex[Row]) List(ctx context.Context, db db.Driver, param IndexParam, filterable, sortable []string, countQuery, listQuery string, useAndClause ...bool) serror.SError {
+	if err := param.ValidateColumns(filterable, sortable); err != nil {
+		return serror.NewFromError(err)
+	}
+
 	var (
 		total     int
 		withTotal = helper.ContextGetString(ctx, shared.OmitTotal) != "1"

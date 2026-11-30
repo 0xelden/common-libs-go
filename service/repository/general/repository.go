@@ -26,6 +26,8 @@ type RepositoryConfig[dto, model any] struct {
 	IndexFilterUseAnd bool
 	Overrider         any
 
+	// Deprecated: List always checks FilterableColumns/SortableColumns; this
+	// flag is still set by WithColumnAllowList but no longer read.
 	RestrictColumns   bool
 	FilterableColumns []string
 	SortableColumns   []string
@@ -255,11 +257,13 @@ func (r *Repository[dto, model]) VerifyIdsExist(ctx context.Context, ids []strin
 	return r.config.Repo.VerifyIdsExist(ctx, ids, where...)
 }
 
+// List checks the client's filter and sort columns against the
+// WithColumnAllowList lists, even when an Overrider takes over the query. A
+// repository without WithColumnAllowList allows no client filter or sort;
+// server-side filters (Get, AddFilter) are never checked.
 func (r *Repository[dto, model]) List(ctx context.Context, param api.IndexParam) (result api.RowIndex[model], serr serror.SError) {
-	if r.config.RestrictColumns {
-		if err := param.ValidateColumns(r.config.FilterableColumns, r.config.SortableColumns); err != nil {
-			return result, serror.NewFromError(err)
-		}
+	if err := param.ValidateColumns(r.config.FilterableColumns, r.config.SortableColumns); err != nil {
+		return result, serror.NewFromError(err)
 	}
 	if iface, ok := r.config.Overrider.(service.Lister[model]); ok {
 		return iface.List(ctx, param)
@@ -269,7 +273,7 @@ func (r *Repository[dto, model]) List(ctx context.Context, param api.IndexParam)
 	}
 	result.Rows = []model{}
 	helper.TraceUnique(ctx, "Repository.Index", param)
-	serr = result.List(ctx, r.config.Driver, param, r.config.CountQuery, r.config.IndexQuery, r.config.IndexFilterUseAnd)
+	serr = result.List(ctx, r.config.Driver, param, r.config.FilterableColumns, r.config.SortableColumns, r.config.CountQuery, r.config.IndexQuery, r.config.IndexFilterUseAnd)
 	if serr != nil && errors.Is(serr.Cause(), sql.ErrNoRows) {
 		return result, nil
 	}
