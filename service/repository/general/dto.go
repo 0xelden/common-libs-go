@@ -79,6 +79,7 @@ func (r *DTO[T]) PrepStructInsert(ctx context.Context, Struct any) (maps map[str
 		by  = helper.ContextGetAny(ctx, shared.X_UserId, nil)
 	)
 	maps = helper.StructToMapDB(Struct)
+	nullEmptyOnInsert(maps, Struct)
 	fillInsertId(maps)
 	maps["status"] = helper.If(!helper.IsNil(maps["status"]), maps["status"], 1)
 	maps["created_by"] = by
@@ -100,6 +101,7 @@ func (r *DTO[T]) PrepStructEdit(ctx context.Context, Struct any, excludeColumns 
 		defExcl = helper.If(withId, []string{"created_by", "created_at"}, []string{"id", "created_by", "created_at"})
 	)
 	maps = helper.StructToMapDB(Struct)
+	nullEmptyOnEdit(maps, Struct)
 	maps["updated_by"] = by
 	maps["updated_at"] = now
 	if len(excludeColumns) == 0 {
@@ -165,6 +167,7 @@ func (r *DTO[T]) insertRows(ctx context.Context, form []T, itemCallback func(ind
 
 	for i, item := range form {
 		row := helper.StructToMapDB(item)
+		nullEmptyOnInsert(row, item)
 		fillInsertId(row)
 
 		if helper.IsNil(row["status"]) {
@@ -290,6 +293,7 @@ func (r *DTO[T]) patchRows(ctx context.Context, form []T, itemCallback func(inde
 
 	for i, item := range form {
 		row := helper.StructToMapDB(item)
+		nullEmptyOnPatch(row, item)
 		row["updated_by"] = by
 		row["updated_at"] = now
 		if hasCb {
@@ -320,7 +324,7 @@ func (r *DTO[T]) patchRows(ctx context.Context, form []T, itemCallback func(inde
 				continue
 			}
 			caseExpr := caseExprs[col]
-			caseExpr = caseExpr.When(sq.Expr("id = ?", row["id"]), sq.Expr("?", val))
+			caseExpr = caseExpr.When(sq.Expr("id = ?", row["id"]), sq.Expr("?", patchValue(val)))
 			caseExprs[col] = caseExpr
 		}
 	}
@@ -354,6 +358,7 @@ func (r *DTO[T]) PatchRow(ctx context.Context, form T, itemCallback func(item ma
 	)
 
 	row := helper.StructToMapDB(form)
+	nullEmptyOnPatch(row, form)
 	row["updated_by"] = by
 	row["updated_at"] = now
 	if hasCb {
@@ -376,7 +381,7 @@ func (r *DTO[T]) PatchRow(ctx context.Context, form T, itemCallback func(item ma
 			delete(row, k)
 			continue
 		}
-		stmt = stmt.Set(k, v)
+		stmt = stmt.Set(k, patchValue(v))
 	}
 	if v := sqlSuffix(ctx); v != "" {
 		stmt = stmt.Suffix(v)

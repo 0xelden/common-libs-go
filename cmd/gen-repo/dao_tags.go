@@ -155,6 +155,14 @@ func readQuotedTagValue(input string) (string, string, bool) {
 }
 
 // mergeDTOStructTags keeps existing tags when present and fills in dto defaults.
+// nullEmptyColumn reports whether a column gets null:"empty" (see
+// general.NullEmptyTag): a nullable string column (text, varchar, uuid...)
+// other than the key, where a form's "" means "no value", so insert leaves it
+// to its default and patch clears it.
+func nullEmptyColumn(col Column) bool {
+	return !col.NotNull && !col.IsPrimary && !col.IsGenerated && buildGoType(col).TypeName == "string"
+}
+
 func mergeDTOStructTags(col Column, existing map[string]string) string {
 	column := col.Name
 	tags := cloneTagMap(existing)
@@ -177,10 +185,14 @@ func mergeDTOStructTags(col Column, existing map[string]string) string {
 	if col.Sensitive {
 		tags["json"] = "-"
 	}
+	// An existing null tag wins, so null:"-" opts a column out for good.
+	if nullEmptyColumn(col) && tags["null"] == "" {
+		tags["null"] = "empty"
+	}
 
 	parts := make([]string, 0, len(tags))
 	seen := map[string]struct{}{}
-	for _, key := range []string{"form", "json", "db", "validate"} {
+	for _, key := range []string{"form", "json", "db", "null", "validate"} {
 		value, ok := tags[key]
 		if !ok {
 			continue

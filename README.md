@@ -92,6 +92,16 @@ Generation is **non-destructive**: hand-written code outside the generated marke
 
 Credential columns (`password`, `passwd`, `pwd`, `secret`, `token`, `otp`, `salt`, `api_key`, `private_key`, or a hash of one such as `password_hash`) are left out of the filter/sort allow-lists and the create/edit forms, and get `json:"-"`. Override per field on the generated `Dto` with `genrepo:"public"` or `genrepo:"sensitive"`; the tag is kept on regeneration.
 
+Nullable string columns (text, varchar, uuid, other than the key) get `null:"empty"`, because a multipart form posts `""` for an input left empty:
+
+| Write | Field sent `""` (or spaces) | Field omitted (`nil`) |
+|---|---|---|
+| `Insert`, `InsertRows` | column left out, its `DEFAULT` applies | `NULL` (as before) |
+| `Edit` | `NULL` | `NULL` (as before) |
+| `PatchRow`, `PatchRows` | `NULL`: clears the column | left unchanged |
+
+Untagged columns keep `""` as sent. Set `null:"-"` on a field to opt it out; an existing `null` tag is kept on regeneration. The option is its own tag, not part of `db`, because the row scanner reads the whole `db` tag as the column name.
+
 ## Configuration
 
 All configuration comes from environment variables, loaded from `.env` via [godotenv](https://github.com/joho/godotenv). Copy the template and fill it in:

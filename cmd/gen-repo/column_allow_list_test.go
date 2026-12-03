@@ -42,10 +42,10 @@ func TestGenerateFilesSensitiveColumns(t *testing.T) {
 
 	model := paths[filepath.Join("modules", "demo_user", "model", "demo_user_model.go")].Content
 	for _, want := range []string{
-		"PasswordHash *string `form:\"password_hash\" json:\"-\" db:\"password_hash\"`",
-		"RefreshToken *string `form:\"Refresh_Token\" json:\"-\" db:\"Refresh_Token\"`",
-		"ApiSecret *string `form:\"api_secret\" json:\"-\" db:\"api_secret\"`",
-		"Username *string `form:\"username\" json:\"username\" db:\"username\"`",
+		"PasswordHash *string `form:\"password_hash\" json:\"-\" db:\"password_hash\" null:\"empty\"`",
+		"RefreshToken *string `form:\"Refresh_Token\" json:\"-\" db:\"Refresh_Token\" null:\"empty\"`",
+		"ApiSecret *string `form:\"api_secret\" json:\"-\" db:\"api_secret\" null:\"empty\"`",
+		"Username *string `form:\"username\" json:\"username\" db:\"username\" null:\"empty\"`",
 	} {
 		if !strings.Contains(model, want) {
 			t.Fatalf("model file missing %s:\n%s", want, model)
@@ -122,8 +122,8 @@ func TestGenerateFilesSensitiveColumnOverride(t *testing.T) {
 
 	model := paths[filepath.Join("modules", "demo_file", "model", "demo_file_model.go")].Content
 	for _, want := range []string{
-		"ContentHash *string `form:\"content_hash\" json:\"content_hash\" db:\"content_hash\" genrepo:\"public\"`",
-		"OtpCode *string `form:\"otp_code\" json:\"-\" db:\"otp_code\" genrepo:\"sensitive\"`",
+		"ContentHash *string `form:\"content_hash\" json:\"content_hash\" db:\"content_hash\" null:\"empty\" genrepo:\"public\"`",
+		"OtpCode *string `form:\"otp_code\" json:\"-\" db:\"otp_code\" null:\"empty\" genrepo:\"sensitive\"`",
 		"ContentHash: f.ContentHash",
 	} {
 		if !strings.Contains(model, want) {

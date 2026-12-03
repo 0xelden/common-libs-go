@@ -65,6 +65,7 @@ func (r *DTOBarebone[T]) PrepStructInsert(ctx context.Context, Struct any) (maps
 		return maps, serror.New("Struct must be a pointer")
 	}
 	maps = helper.StructToMapDB(Struct)
+	nullEmptyOnInsert(maps, Struct)
 	return maps, nil
 }
 
@@ -74,6 +75,7 @@ func (r *DTOBarebone[T]) PrepStructEdit(ctx context.Context, Struct any, exclude
 		return maps, serror.New("Struct must be a pointer")
 	}
 	maps = helper.StructToMapDB(Struct)
+	nullEmptyOnEdit(maps, Struct)
 	for _, v := range excludeColumns {
 		delete(maps, v)
 	}
@@ -128,6 +130,7 @@ func (r *DTOBarebone[T]) insertRows(ctx context.Context, form []T, itemCallback 
 
 	for i, item := range form {
 		row := helper.StructToMapDB(item)
+		nullEmptyOnInsert(row, item)
 		if hasCb {
 			itemCallback(i, row)
 		}
@@ -193,6 +196,7 @@ func (r *DTOBarebone[T]) patchRows(ctx context.Context, form []T, itemCallback f
 
 	for i, item := range form {
 		row := helper.StructToMapDB(item)
+		nullEmptyOnPatch(row, item)
 		if hasCb {
 			itemCallback(i, row)
 		}
@@ -220,7 +224,7 @@ func (r *DTOBarebone[T]) patchRows(ctx context.Context, form []T, itemCallback f
 				continue
 			}
 			caseExpr := caseExprs[col]
-			caseExpr = caseExpr.When(sq.Expr("id = ?", row["id"]), sq.Expr("?", val))
+			caseExpr = caseExpr.When(sq.Expr("id = ?", row["id"]), sq.Expr("?", patchValue(val)))
 			caseExprs[col] = caseExpr
 		}
 	}
@@ -252,6 +256,7 @@ func (r *DTOBarebone[T]) PatchRow(ctx context.Context, form T, itemCallback func
 	)
 
 	row := helper.StructToMapDB(form)
+	nullEmptyOnPatch(row, form)
 	if hasCb {
 		itemCallback(row)
 	}
@@ -271,7 +276,7 @@ func (r *DTOBarebone[T]) PatchRow(ctx context.Context, form T, itemCallback func
 			delete(row, k)
 			continue
 		}
-		stmt = stmt.Set(k, v)
+		stmt = stmt.Set(k, patchValue(v))
 	}
 	if v := sqlSuffix(ctx); v != "" {
 		stmt = stmt.Suffix(v)
