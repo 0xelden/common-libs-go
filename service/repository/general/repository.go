@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"reflect"
 
 	"github.com/0xelden/common-libs-go/api"
@@ -242,12 +243,19 @@ func (r *Repository[dto, model]) Get(ctx context.Context, param api.ViewParam) (
 		Filters: filters,
 	}
 	res, serr := r.List(ctx, idx)
+	if serr != nil {
+		// A failed query is not a missing row: keep its error (500 for a
+		// database failure) instead of reporting "not found".
+		return result, serr
+	}
 	if len(res.Rows) == 0 {
 		ident := "id:" + param.Id
 		if len(param.Filters) > 0 {
 			ident += " filter:" + helper.ToString(param.Filters)
 		}
-		return result, serror.Newf("row not found, %v", ident)
+		// Wraps api.ErrNotFound: answered 404, and the filters (SQL) stay in
+		// the trace instead of the response.
+		return result, serror.NewFromError(fmt.Errorf("row %w, %v", api.ErrNotFound, ident))
 	}
 	return res.Rows[0], nil
 }

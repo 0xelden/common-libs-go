@@ -14,10 +14,13 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// inputErrorCode maps Postgres errors caused by the submitted data: class 23
-// (unique, foreign key, check, not null) to 409 and class 22 (malformed or
-// out-of-range values) to 400.
+// inputErrorCode maps errors caused by the request itself: ErrNotFound to 404,
+// Postgres class 23 (unique, foreign key, check, not null) to 409 and class 22
+// (malformed or out-of-range values) to 400.
 func inputErrorCode(err error) (int, bool) {
+	if errors.Is(err, ErrNotFound) {
+		return http.StatusNotFound, true
+	}
 	var pqErr *pq.Error
 	if !errors.As(err, &pqErr) {
 		return 0, false
