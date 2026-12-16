@@ -2,9 +2,11 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/0xelden/common-libs-go/helper"
 	"github.com/0xelden/common-libs-go/shared"
@@ -27,6 +29,9 @@ type IndexParam struct {
 	Filter   string   `query:"filter" form:"filter" json:"filter"`
 	Sort     []string `query:"sort" form:"sort" json:"sort"`
 	SortStmt string   `query:"-" form:"-" json:"-"`
+
+	// FilterB64 is Filter in base64url
+	FilterB64 string `query:"filter_b64" form:"filter_b64" json:"-"`
 
 	// Filters holds raw SQL fragments spliced into the WHERE clause. It is not
 	// bindable from the request; build entries with AddFilter rather than
@@ -54,6 +59,9 @@ func NewIndexParam(ctx *gin.Context, binding binding.Binding) (*IndexParam, erro
 		FilterMap: map[string]string{},
 	}
 	if err := ctx.ShouldBindWith(param, binding); err != nil {
+		return nil, err
+	}
+	if err := param.decodeFilterB64(); err != nil {
 		return nil, err
 	}
 	// omit_total dibaca langsung dari query (fallback ke context): handler umumnya baru memanggil
@@ -106,6 +114,9 @@ func NewIndexParam(ctx *gin.Context, binding binding.Binding) (*IndexParam, erro
 // NewIndexParamWithContext constructor digunakan untuk internal use di dalam service
 func NewIndexParamWithContext(ctx context.Context, param *IndexParam) (*IndexParam, error) {
 	param.FilterMap = map[string]string{}
+	if err := param.decodeFilterB64(); err != nil {
+		return nil, err
+	}
 	omitTotal := helper.ContextGetString(ctx, shared.OmitTotal) == "1"
 	if omitTotal {
 		param.Page = 1
@@ -147,6 +158,25 @@ func NewIndexParamWithContext(ctx context.Context, param *IndexParam) (*IndexPar
 		param.SortStmt = sortStmt
 	}
 	return param, nil
+}
+
+func (i *IndexParam) decodeFilterB64() error {
+	if i.FilterB64 == "" {
+		return nil
+	}
+	if i.Filter != "" {
+		return errors.New("invalid filter: send filter or filter_b64, not both")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(i.FilterB64, "="))
+	if err != nil {
+		return errors.New("invalid filter_b64: not base64url")
+	}
+	if !utf8.Valid(raw) {
+		return errors.New("invalid filter_b64: not UTF-8")
+	}
+	i.Filter = string(raw)
+	i.FilterB64 = ""
+	return nil
 }
 
 func (i *IndexParam) generateSortStmt() (string, error) {
